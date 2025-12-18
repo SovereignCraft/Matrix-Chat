@@ -1,0 +1,14 @@
+matrix:
+  homeserver: "https://chat.sovereigncraft.com"
+  # The user ID of the bot account, e.g., "@bot:chat.sovereigncraft.com"
+  username: ""
+  # The password for the bot account
+  password: ""
+  # The internal room ID of the general chat room
+  generalRoom: ""
+  # Admin user credentials for creating new users
+  admin:
+    # The user ID of the admin account, e.g., "@admin:chat.sovereigncraft.com"
+    username: ""
+    # The password for the admin account
+    password: ""
