@@ -6,7 +6,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 public class MatrixChat extends JavaPlugin {
 
     private MatrixBot matrixBot;
-    private MatrixAdminClient matrixAdminClient;
 
     @Override
     public void onEnable() {
@@ -16,8 +15,7 @@ public class MatrixChat extends JavaPlugin {
         String homeserver = config.getString("matrix.homeserver");
         String username = config.getString("matrix.username");
         String password = config.getString("matrix.password");
-        String adminUsername = config.getString("matrix.admin.username");
-        String adminPassword = config.getString("matrix.admin.password");
+        String bridgeRoom = config.getString("matrix.bridgeRoom");
 
         if (homeserver == null || username == null || password == null || homeserver.isEmpty() || username.isEmpty() || password.isEmpty()) {
             getLogger().severe("Matrix configuration is incomplete. Please fill in the config.yml file.");
@@ -27,12 +25,16 @@ public class MatrixChat extends JavaPlugin {
 
         matrixBot = new MatrixBot(this, homeserver, username, password);
         matrixBot.login();
-        matrixBot.addListener(new MatrixChatListener(this));
-
-        if (adminUsername != null && !adminUsername.isEmpty() && adminPassword != null && !adminPassword.isEmpty()) {
-            matrixAdminClient = new MatrixAdminClient(this, homeserver, adminUsername, adminPassword);
-            matrixAdminClient.login();
+        
+        // Attempt to join the bridge room. Note: login is async in the bot class but we call join immediately.
+        // Ideally, we should chain this, but for now, let's add a small delay or just call it.
+        // Since login() in MatrixBot is blocking for the initial auth request (it uses httpClient.send, not sendAsync),
+        // we can safely call joinRoom right after.
+        if (bridgeRoom != null && !bridgeRoom.isEmpty()) {
+            matrixBot.joinRoom(bridgeRoom);
         }
+
+        matrixBot.addListener(new MatrixChatListener(this));
 
         getServer().getPluginManager().registerEvents(new ChatListener(this), this);
         getCommand("mchat").setExecutor(new CommandMchat(this));
@@ -50,9 +52,5 @@ public class MatrixChat extends JavaPlugin {
 
     public MatrixBot getMatrixBot() {
         return matrixBot;
-    }
-
-    public MatrixAdminClient getMatrixAdminClient() {
-        return matrixAdminClient;
     }
 }

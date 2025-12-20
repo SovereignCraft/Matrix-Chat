@@ -3,7 +3,10 @@ package com.sovereigncraft.MatrixChat;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
+
+import java.util.List;
 
 public class CommandMchat implements CommandExecutor {
 
@@ -25,6 +28,7 @@ public class CommandMchat implements CommandExecutor {
             sender.sendMessage("/mchat help - Shows this help message");
             sender.sendMessage("/mchat register <password> - Registers a new Matrix account");
             sender.sendMessage("/mchat setavatar - Sets your Matrix avatar to your Minecraft skin");
+            sender.sendMessage("/mchat sync - Syncs your room invites based on your permissions");
             return true;
         }
 
@@ -39,18 +43,19 @@ public class CommandMchat implements CommandExecutor {
             }
             Player player = (Player) sender;
             String password = args[1];
-            MatrixAdminClient adminClient = plugin.getMatrixAdminClient();
-            if (adminClient == null) {
-                player.sendMessage("The admin client is not configured. Please contact an administrator.");
-                return true;
-            }
-            String username = player.getName();
-            adminClient.registerUser(username, password);
+            MatrixBot bot = plugin.getMatrixBot();
+            
+            String username = player.getName().toLowerCase();
+            bot.registerUser(username, password);
+            
             String homeserver = plugin.getConfig().getString("matrix.homeserver");
             String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
             String avatarUrl = "https://crafatar.com/avatars/" + player.getUniqueId().toString() + "?overlay";
-            adminClient.setAvatarUrl(userId, avatarUrl);
-            player.sendMessage("Your Matrix account has been registered and your avatar has been set!");
+            bot.setAvatarUrl(userId, avatarUrl);
+            
+            joinPlayerToRooms(player, userId);
+            
+            player.sendMessage("Your Matrix account has been registered, avatar set, and rooms synced!");
             return true;
         }
 
@@ -60,21 +65,56 @@ public class CommandMchat implements CommandExecutor {
                 return true;
             }
             Player player = (Player) sender;
-            MatrixAdminClient adminClient = plugin.getMatrixAdminClient();
-            if (adminClient == null) {
-                player.sendMessage("The admin client is not configured. Please contact an administrator.");
-                return true;
-            }
-            String username = player.getName();
+            MatrixBot bot = plugin.getMatrixBot();
+            
+            String username = player.getName().toLowerCase();
             String homeserver = plugin.getConfig().getString("matrix.homeserver");
             String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
             String avatarUrl = "https://crafatar.com/avatars/" + player.getUniqueId().toString() + "?overlay";
-            adminClient.setAvatarUrl(userId, avatarUrl);
+            bot.setAvatarUrl(userId, avatarUrl);
             player.sendMessage("Your Matrix avatar has been set to your Minecraft skin!");
+            return true;
+        }
+        
+        if (args[0].equalsIgnoreCase("sync")) {
+            if (!(sender instanceof Player)) {
+                sender.sendMessage("This command can only be run by a player.");
+                return true;
+            }
+            Player player = (Player) sender;
+            String username = player.getName().toLowerCase();
+            String homeserver = plugin.getConfig().getString("matrix.homeserver");
+            String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
+            
+            joinPlayerToRooms(player, userId);
+            player.sendMessage("Room joins have been processed based on your permissions.");
             return true;
         }
 
         sender.sendMessage("Unknown subcommand. Use /mchat help for a list of commands.");
         return true;
+    }
+
+    private void joinPlayerToRooms(Player player, String userId) {
+        MatrixBot bot = plugin.getMatrixBot();
+        
+        // Force join to default rooms
+        List<String> defaultRooms = plugin.getConfig().getStringList("matrix.rooms.default");
+        for (String roomId : defaultRooms) {
+            bot.forceJoinUser(roomId, userId);
+        }
+
+        // Force join to role-based rooms
+        ConfigurationSection rolesSection = plugin.getConfig().getConfigurationSection("matrix.rooms.roles");
+        if (rolesSection != null) {
+            for (String permission : rolesSection.getKeys(false)) {
+                if (player.hasPermission(permission)) {
+                    List<String> roleRooms = rolesSection.getStringList(permission);
+                    for (String roomId : roleRooms) {
+                        bot.forceJoinUser(roomId, userId);
+                    }
+                }
+            }
+        }
     }
 }
