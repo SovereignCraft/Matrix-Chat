@@ -56,7 +56,7 @@ This plugin integrates your Minecraft server directly into this secure ecosystem
 
 ## 📥 Installation
 
-1.  **Download** the latest `matrix-chat-x.x.jar` from the releases page.
+1.  **Download** the latest `matrix-chat-1.0.jar` from the releases page.
 2.  **Drop** the jar file into your server's `plugins` folder.
 3.  **Restart** the server to generate the default configuration file.
 4.  **Configure** `plugins/MatrixChat/config.yml` (see below).

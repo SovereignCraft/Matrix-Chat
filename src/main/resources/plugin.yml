@@ -1,5 +1,5 @@
 name: MatrixChat
-version: 0.1
+version: 1.0
 main: com.sovereigncraft.MatrixChat.MatrixChat
 api-version: '1.20'
 commands:

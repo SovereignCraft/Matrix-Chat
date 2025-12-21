@@ -197,9 +197,6 @@ public class MatrixBot {
         }
     }
 
-    /**
-     * Creates a new Matrix account without a password.
-     */
     public CompletableFuture<Boolean> createAccount(String username) {
         if (accessToken == null) {
             plugin.getLogger().warning("Not logged in to Matrix, cannot create user.");
@@ -237,9 +234,6 @@ public class MatrixBot {
         }
     }
 
-    /**
-     * Updates the password for an existing user.
-     */
     public CompletableFuture<Boolean> updatePassword(String userId, String password) {
         JsonObject passwordBody = new JsonObject();
         passwordBody.addProperty("new_password", password);
@@ -265,6 +259,42 @@ public class MatrixBot {
                     });
         } catch (Exception e) {
             plugin.getLogger().severe("Error setting password: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
+        }
+    }
+
+    public CompletableFuture<Boolean> setDisplayName(String userId, String newDisplayName) {
+        if (accessToken == null) return CompletableFuture.completedFuture(false);
+
+        JsonObject body = new JsonObject();
+        body.addProperty("displayname", newDisplayName);
+
+        try {
+            String userToken = userTokenCache.computeIfAbsent(userId, this::fetchUserAccessToken);
+            if (userToken == null) {
+                 plugin.getLogger().warning("Could not get access token for " + userId + " to set display name.");
+                 return CompletableFuture.completedFuture(false);
+            }
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(homeserverUrl + "/_matrix/client/r0/profile/" + userId + "/displayname"))
+                    .header("Authorization", "Bearer " + userToken)
+                    .header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(gson.toJson(body)))
+                    .build();
+
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> {
+                        if (response.statusCode() == 200) {
+                            plugin.getLogger().info("Successfully updated display name for " + userId);
+                            return true;
+                        } else {
+                            plugin.getLogger().warning("Failed to update display name for " + userId + ": " + response.body());
+                            return false;
+                        }
+                    });
+        } catch (Exception e) {
+            plugin.getLogger().severe("Error setting display name: " + e.getMessage());
             return CompletableFuture.completedFuture(false);
         }
     }
