@@ -1,9 +1,0 @@
-name: MatrixChat
-version: 0.1
-main: com.sovereigncraft.MatrixChat.MatrixChat
-api-version: '1.20'
-commands:
-  mchat:
-    description: Matrix Chat command
-    usage: /<command> [subcommand]
-    aliases: [mc]
