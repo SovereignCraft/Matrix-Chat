@@ -27,17 +27,20 @@ This plugin integrates your Minecraft server directly into this secure ecosystem
 *   **🎭 True User Impersonation**
     *   Forget generic bot messages!
     *   When a player chats in-game, the message in Matrix appears to come **from their actual account**, complete with their avatar and name.
-    *   Direct Messages (DMs) and mentions work naturally.
 
-*   **📝 Seamless Onboarding**
-    *   **In-Game Registration**: Players create their Matrix account directly via `/mchat register`.
-    *   **Avatar Sync**: Matrix avatars are automatically updated to match Minecraft skins.
+*   **🚀 Automatic Onboarding & Syncing**
+    *   **Auto-Account Creation**: A passwordless Matrix account is automatically created for every player the first time they join.
+    *   **Auto-Avatar Sync**: On every join, the plugin checks if the player's skin has changed and updates their Matrix avatar accordingly.
+    *   **Auto-Room Sync**: On every join, players are automatically added to the correct Matrix rooms based on their permissions.
 
 *   **🔐 Role-Based Access**
-    *   **Auto-Sync**: Players are automatically added to specific Matrix rooms based on their in-game permissions (e.g., VIPs, Staff).
-    *   **Zero Friction**: No need for manual invites; the plugin handles the heavy lifting.
+    *   Automatically manage room memberships based on in-game permissions (e.g., VIPs, Staff).
+    *   No need for manual invites; the plugin handles the heavy lifting.
 
-*   **🚀 Lightweight & Native**
+*   **🧱 Bedrock Player Support**
+    *   Differentiate Bedrock players (e.g., from Geyser) by adding a configurable suffix to their Matrix username (e.g., `.Steve` becomes `steve.b`).
+
+*   **🕊️ Lightweight & Native**
     *   Built using raw Matrix/Synapse APIs.
     *   **Zero external dependencies** or bloated libraries.
 
@@ -79,6 +82,21 @@ matrix:
   # The main channel where chat is shared. The bot must be a member.
   bridgeRoom: "!roomid:chat.yourdomain.com"
 
+  # 📏 Maximum length of a Matrix message to be bridged to Minecraft.
+  maxMessageLength: 256
+
+  # 🧱 Bedrock Support
+  bedrock:
+    prefix: "."
+    matrixSuffix: ".b"
+
+  # 📢 Announcements
+  announcements:
+    join: true
+    quit: true
+    death: true
+    firstJoin: true
+
   # 📂 Room Management
   rooms:
     # Rooms everyone joins automatically
@@ -101,9 +119,7 @@ matrix:
 
 | Command | Permission | Description |
 | :--- | :--- | :--- |
-| `/mchat register <password>` | `mchat.register` | Create a Matrix account linked to the player. |
-| `/mchat setavatar` | `mchat.setavatar` | Sync Matrix avatar with current Minecraft skin. |
-| `/mchat sync` | `mchat.sync` | Force-sync room memberships based on permissions. |
+| `/mchat register <password>` | `mchat.register` | Sets the password for your auto-created Matrix account, allowing you to log in to clients like Element. |
 | `/mchat help` | None | Display the help menu. |
 
 ---
