@@ -6,7 +6,9 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 public class CommandMchat implements CommandExecutor {
 
@@ -26,9 +28,7 @@ public class CommandMchat implements CommandExecutor {
         if (args[0].equalsIgnoreCase("help")) {
             sender.sendMessage("MatrixChat commands:");
             sender.sendMessage("/mchat help - Shows this help message");
-            sender.sendMessage("/mchat register <password> - Registers a new Matrix account");
-            sender.sendMessage("/mchat setavatar - Sets your Matrix avatar to your Minecraft skin");
-            sender.sendMessage("/mchat sync - Syncs your room invites based on your permissions");
+            sender.sendMessage("/mchat register <password> - Sets the password for your Matrix account");
             return true;
         }
 
@@ -45,49 +45,38 @@ public class CommandMchat implements CommandExecutor {
             String password = args[1];
             MatrixBot bot = plugin.getMatrixBot();
             
-            String username = player.getName().toLowerCase();
-            bot.registerUser(username, password);
+            String matrixUsername = getMatrixUsername(player.getName());
+            String botUsername = plugin.getConfig().getString("matrix.username");
+            String serverDomain = botUsername.substring(botUsername.indexOf(":") + 1);
+            String userId = "@" + matrixUsername + ":" + serverDomain;
             
-            String homeserver = plugin.getConfig().getString("matrix.homeserver");
-            String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
-            String avatarUrl = "https://crafatar.com/avatars/" + player.getUniqueId().toString() + "?overlay";
-            bot.setAvatarUrl(userId, avatarUrl);
+            player.sendMessage("Attempting to set password for " + userId + "...");
             
-            joinPlayerToRooms(player, userId);
-            
-            player.sendMessage("Your Matrix account has been registered, avatar set, and rooms synced!");
-            return true;
-        }
-
-        if (args[0].equalsIgnoreCase("setavatar")) {
-            if (!(sender instanceof Player)) {
-                sender.sendMessage("This command can only be run by a player.");
-                return true;
-            }
-            Player player = (Player) sender;
-            MatrixBot bot = plugin.getMatrixBot();
-            
-            String username = player.getName().toLowerCase();
-            String homeserver = plugin.getConfig().getString("matrix.homeserver");
-            String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
-            String avatarUrl = "https://crafatar.com/avatars/" + player.getUniqueId().toString() + "?overlay";
-            bot.setAvatarUrl(userId, avatarUrl);
-            player.sendMessage("Your Matrix avatar has been set to your Minecraft skin!");
-            return true;
-        }
-        
-        if (args[0].equalsIgnoreCase("sync")) {
-            if (!(sender instanceof Player)) {
-                sender.sendMessage("This command can only be run by a player.");
-                return true;
-            }
-            Player player = (Player) sender;
-            String username = player.getName().toLowerCase();
-            String homeserver = plugin.getConfig().getString("matrix.homeserver");
-            String userId = "@" + username + ":" + homeserver.substring(homeserver.indexOf("://") + 3);
-            
-            joinPlayerToRooms(player, userId);
-            player.sendMessage("Room joins have been processed based on your permissions.");
+            // Check if user exists. If not, create it first.
+            bot.doesUserExist(userId).thenCompose(exists -> {
+                if (!exists) {
+                    player.sendMessage("Account not found, creating it first...");
+                    return bot.createAccount(matrixUsername);
+                } else {
+                    return CompletableFuture.completedFuture(true); // User exists, proceed
+                }
+            }).thenCompose(createdOrExists -> {
+                if (createdOrExists) {
+                    return bot.updatePassword(userId, password);
+                } else {
+                    return CompletableFuture.completedFuture(false); // Creation failed
+                }
+            }).thenAccept(passwordSet -> {
+                if (passwordSet) {
+                    player.sendMessage("Password set successfully! You can now log in to Matrix clients.");
+                    // Also ensure avatar and rooms are synced
+                    String avatarUrl = "https://mc-heads.net/avatar/" + player.getUniqueId().toString();
+                    bot.setAvatarFromExternalUrl(userId, avatarUrl, true);
+                    joinPlayerToRooms(player, userId);
+                } else {
+                    player.sendMessage("Failed to set password. Account might not exist or bot lacks permissions.");
+                }
+            });
             return true;
         }
 
@@ -95,26 +84,45 @@ public class CommandMchat implements CommandExecutor {
         return true;
     }
 
-    private void joinPlayerToRooms(Player player, String userId) {
-        MatrixBot bot = plugin.getMatrixBot();
+    private String getMatrixUsername(String playerName) {
+        String bedrockPrefix = plugin.getConfig().getString("matrix.bedrock.prefix", ".");
+        String matrixSuffix = plugin.getConfig().getString("matrix.bedrock.matrixSuffix", ".b");
         
-        // Force join to default rooms
+        if (playerName.startsWith(bedrockPrefix)) {
+            return playerName.substring(bedrockPrefix.length()).toLowerCase() + matrixSuffix;
+        }
+        return playerName.toLowerCase();
+    }
+
+    private CompletableFuture<Boolean> joinPlayerToRooms(Player player, String userId) {
+        MatrixBot bot = plugin.getMatrixBot();
+        List<CompletableFuture<Boolean>> futures = new ArrayList<>();
+        
+        // 1. Force join to Bridge Room
+        String bridgeRoom = plugin.getConfig().getString("matrix.bridgeRoom");
+        if (bridgeRoom != null && !bridgeRoom.isEmpty()) {
+            futures.add(bot.forceJoinUser(bridgeRoom, userId));
+        }
+        
+        // 2. Force join to default rooms
         List<String> defaultRooms = plugin.getConfig().getStringList("matrix.rooms.default");
         for (String roomId : defaultRooms) {
-            bot.forceJoinUser(roomId, userId);
+            futures.add(bot.forceJoinUser(roomId, userId));
         }
 
-        // Force join to role-based rooms
+        // 3. Force join to role-based rooms
         ConfigurationSection rolesSection = plugin.getConfig().getConfigurationSection("matrix.rooms.roles");
         if (rolesSection != null) {
             for (String permission : rolesSection.getKeys(false)) {
                 if (player.hasPermission(permission)) {
                     List<String> roleRooms = rolesSection.getStringList(permission);
                     for (String roomId : roleRooms) {
-                        bot.forceJoinUser(roomId, userId);
+                        futures.add(bot.forceJoinUser(roomId, userId));
                     }
                 }
             }
         }
+        
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).thenApply(v -> true);
     }
 }

@@ -1,15 +1,23 @@
 package com.sovereigncraft.MatrixChat;
 
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.logging.Level;
 
 public class MatrixChat extends JavaPlugin {
 
     private MatrixBot matrixBot;
+    private File avatarsFile;
+    private FileConfiguration avatarsConfig;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        loadAvatarsConfig();
         FileConfiguration config = getConfig();
 
         String homeserver = config.getString("matrix.homeserver");
@@ -26,10 +34,6 @@ public class MatrixChat extends JavaPlugin {
         matrixBot = new MatrixBot(this, homeserver, username, password);
         matrixBot.login();
         
-        // Attempt to join the bridge room. Note: login is async in the bot class but we call join immediately.
-        // Ideally, we should chain this, but for now, let's add a small delay or just call it.
-        // Since login() in MatrixBot is blocking for the initial auth request (it uses httpClient.send, not sendAsync),
-        // we can safely call joinRoom right after.
         if (bridgeRoom != null && !bridgeRoom.isEmpty()) {
             matrixBot.joinRoom(bridgeRoom);
         }
@@ -37,7 +41,12 @@ public class MatrixChat extends JavaPlugin {
         matrixBot.addListener(new MatrixChatListener(this));
 
         getServer().getPluginManager().registerEvents(new ChatListener(this), this);
+        getServer().getPluginManager().registerEvents(new JoinListener(this), this);
+        getServer().getPluginManager().registerEvents(new QuitListener(this), this);
+        getServer().getPluginManager().registerEvents(new DeathListener(this), this);
+        
         getCommand("mchat").setExecutor(new CommandMchat(this));
+        getCommand("mchat").setTabCompleter(new TabCompleterMchat());
 
         getLogger().info("MatrixChat enabled!");
     }
@@ -52,5 +61,37 @@ public class MatrixChat extends JavaPlugin {
 
     public MatrixBot getMatrixBot() {
         return matrixBot;
+    }
+
+    public void loadAvatarsConfig() {
+        if (avatarsFile == null) {
+            avatarsFile = new File(getDataFolder(), "avatars.yml");
+        }
+        if (!avatarsFile.exists()) {
+            try {
+                avatarsFile.createNewFile();
+            } catch (IOException e) {
+                getLogger().log(Level.SEVERE, "Could not create avatars.yml", e);
+            }
+        }
+        avatarsConfig = YamlConfiguration.loadConfiguration(avatarsFile);
+    }
+
+    public FileConfiguration getAvatarsConfig() {
+        if (avatarsConfig == null) {
+            loadAvatarsConfig();
+        }
+        return avatarsConfig;
+    }
+
+    public void saveAvatarsConfig() {
+        if (avatarsConfig == null || avatarsFile == null) {
+            return;
+        }
+        try {
+            getAvatarsConfig().save(avatarsFile);
+        } catch (IOException e) {
+            getLogger().log(Level.SEVERE, "Could not save config to " + avatarsFile, e);
+        }
     }
 }

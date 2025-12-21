@@ -15,6 +15,7 @@ public class MatrixChatListener implements MatrixListener {
         String bridgeRoom = plugin.getConfig().getString("matrix.bridgeRoom");
         String botUsername = plugin.getConfig().getString("matrix.username");
         String homeserver = plugin.getConfig().getString("matrix.homeserver");
+        int maxLength = plugin.getConfig().getInt("matrix.maxMessageLength", 256);
         
         // Basic checks: must be the bridge room and not the bot itself
         if (!roomId.equals(bridgeRoom) || sender.equals(botUsername)) {
@@ -23,6 +24,12 @@ public class MatrixChatListener implements MatrixListener {
 
         // Ignore messages that start with [MC] as they are echoes from the bridge
         if (message.startsWith("[MC] ")) {
+            return;
+        }
+
+        // Check message length
+        if (message.length() > maxLength) {
+            // Message is too long, ignore it to prevent flooding
             return;
         }
 
@@ -39,6 +46,14 @@ public class MatrixChatListener implements MatrixListener {
             if (sender.endsWith(suffix)) {
                 // Also strip the leading @
                 displayName = sender.substring(1, sender.length() - suffix.length());
+                
+                // Handle Bedrock suffix -> prefix conversion
+                String bedrockPrefix = plugin.getConfig().getString("matrix.bedrock.prefix", ".");
+                String matrixSuffix = plugin.getConfig().getString("matrix.bedrock.matrixSuffix", ".b");
+                
+                if (displayName.endsWith(matrixSuffix)) {
+                    displayName = bedrockPrefix + displayName.substring(0, displayName.length() - matrixSuffix.length());
+                }
             }
         }
 

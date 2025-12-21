@@ -5,20 +5,24 @@ import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MatrixBot {
 
-    private final JavaPlugin plugin;
+    private final MatrixChat plugin;
     private final String homeserverUrl;
     private final String username;
     private final String password;
@@ -27,12 +31,16 @@ public class MatrixBot {
     private String accessToken;
     private String since;
     private final List<MatrixListener> listeners = new ArrayList<>();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    
+    // Executor for the long-polling sync loop (needs its own thread)
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
+    // Executor for other async tasks (avatar uploads, etc.)
+    private final ExecutorService taskExecutor = Executors.newCachedThreadPool();
     
     // Cache for user access tokens: UserId -> AccessToken
     private final Map<String, String> userTokenCache = new ConcurrentHashMap<>();
 
-    public MatrixBot(JavaPlugin plugin, String homeserverUrl, String username, String password) {
+    public MatrixBot(MatrixChat plugin, String homeserverUrl, String username, String password) {
         this.plugin = plugin;
         this.homeserverUrl = homeserverUrl;
         this.username = username;
@@ -61,9 +69,7 @@ public class MatrixBot {
                 this.accessToken = responseBody.get("access_token").getAsString();
                 plugin.getLogger().info("Successfully logged in to Matrix homeserver.");
                 
-                // Perform initial sync to get the latest token without processing events
                 initialSync();
-                
                 startSync();
             } else {
                 plugin.getLogger().severe("Failed to log in to Matrix homeserver: " + response.body());
@@ -75,7 +81,6 @@ public class MatrixBot {
 
     private void initialSync() {
         try {
-            // Sync with timeout=0 to get the latest token immediately
             String syncUrl = homeserverUrl + "/_matrix/client/r0/sync?timeout=0";
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(syncUrl))
@@ -126,17 +131,12 @@ public class MatrixBot {
             return;
         }
 
-        // Prepend [MC] to the message
         String taggedMessage = "[MC] " + message;
-
-        // Try to get cached token or fetch a new one
         String userToken = userTokenCache.computeIfAbsent(userId, this::fetchUserAccessToken);
 
         if (userToken != null) {
-            // We have a token, try to send as user
             sendMessageInternal(roomId, taggedMessage, userToken);
         } else {
-            // Could not get token (user likely doesn't exist), fall back to bot
             sendMessageInternal(roomId, fallbackPrefix + taggedMessage, this.accessToken);
         }
     }
@@ -150,7 +150,6 @@ public class MatrixBot {
             identifier.addProperty("user", userId);
             loginBody.add("identifier", identifier);
 
-            // Use the Admin API to login as the user
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(homeserverUrl + "/_synapse/admin/v1/users/" + userId + "/login"))
                     .header("Authorization", "Bearer " + accessToken)
@@ -163,7 +162,6 @@ public class MatrixBot {
                 JsonObject responseBody = gson.fromJson(response.body(), JsonObject.class);
                 return responseBody.get("access_token").getAsString();
             } else {
-                // User probably doesn't exist or other error
                 return null;
             }
         } catch (Exception e) {
@@ -188,7 +186,6 @@ public class MatrixBot {
             httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                     .thenAccept(response -> {
                         if (response.statusCode() != 200) {
-                            // If it fails with the user token (e.g. expired), we might want to clear cache, but for now just log
                             plugin.getLogger().warning("Failed to send message to " + roomId + ": " + response.body());
                             if (token.equals(userTokenCache.get(userTokenCache.keySet().stream().filter(k -> userTokenCache.get(k).equals(token)).findFirst().orElse(null)))) {
                                 userTokenCache.values().remove(token);
@@ -200,57 +197,203 @@ public class MatrixBot {
         }
     }
 
-    public void registerUser(String username, String password) {
+    /**
+     * Creates a new Matrix account without a password.
+     */
+    public CompletableFuture<Boolean> createAccount(String username) {
         if (accessToken == null) {
-            plugin.getLogger().warning("Not logged in to Matrix, cannot register user.");
-            return;
+            plugin.getLogger().warning("Not logged in to Matrix, cannot create user.");
+            return CompletableFuture.completedFuture(false);
         }
+
+        String domain = this.username.substring(this.username.indexOf(":") + 1);
+        String fullUserId = "@" + username + ":" + domain;
+
         JsonObject registerBody = new JsonObject();
-        registerBody.addProperty("username", username);
-        registerBody.addProperty("password", password);
-        JsonObject auth = new JsonObject();
-        auth.addProperty("type", "m.login.dummy");
-        registerBody.add("auth", auth);
+        registerBody.addProperty("displayname", username);
+        registerBody.addProperty("admin", false);
 
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(homeserverUrl + "/_synapse/admin/v1/register"))
+                    .uri(URI.create(homeserverUrl + "/_synapse/admin/v2/users/" + fullUserId))
                     .header("Authorization", "Bearer " + accessToken)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(registerBody)))
+                    .PUT(HttpRequest.BodyPublishers.ofString(gson.toJson(registerBody)))
                     .build();
-            
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                    .thenAccept(response -> {
-                        if (response.statusCode() == 200) {
-                            plugin.getLogger().info("Successfully registered user: " + username);
+
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> {
+                        if (response.statusCode() == 200 || response.statusCode() == 201) {
+                            plugin.getLogger().info("Successfully created user: " + fullUserId);
+                            return true;
                         } else {
-                            plugin.getLogger().warning("Failed to register user " + username + ": " + response.body());
+                            plugin.getLogger().warning("Failed to create user " + fullUserId + ": " + response.body());
+                            return false;
                         }
                     });
         } catch (Exception e) {
-            plugin.getLogger().severe("Error registering Matrix user: " + e.getMessage());
+            plugin.getLogger().severe("Error creating Matrix user: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
         }
     }
 
-    public void setAvatarUrl(String userId, String avatarUrl) {
-        if (accessToken == null) {
-            plugin.getLogger().warning("Not logged in to Matrix, cannot set avatar.");
-            return;
-        }
-        JsonObject avatarBody = new JsonObject();
-        avatarBody.addProperty("avatar_url", avatarUrl);
+    /**
+     * Updates the password for an existing user.
+     */
+    public CompletableFuture<Boolean> updatePassword(String userId, String password) {
+        JsonObject passwordBody = new JsonObject();
+        passwordBody.addProperty("new_password", password);
+        passwordBody.addProperty("logout_devices", false);
 
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(homeserverUrl + "/_matrix/client/r0/profile/" + userId + "/avatar_url"))
+                    .uri(URI.create(homeserverUrl + "/_synapse/admin/v1/reset_password/" + userId))
                     .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(passwordBody)))
+                    .build();
+
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> {
+                        if (response.statusCode() == 200) {
+                            plugin.getLogger().info("Successfully set password for: " + userId);
+                            return true;
+                        } else {
+                            plugin.getLogger().warning("Failed to set password for " + userId + ": " + response.body());
+                            return false;
+                        }
+                    });
+        } catch (Exception e) {
+            plugin.getLogger().severe("Error setting password: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
+        }
+    }
+
+    public CompletableFuture<Boolean> doesUserExist(String userId) {
+        if (accessToken == null) return CompletableFuture.completedFuture(false);
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(homeserverUrl + "/_synapse/admin/v2/users/" + userId))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> response.statusCode() == 200);
+        } catch (Exception e) {
+            plugin.getLogger().severe("Error checking user existence: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
+        }
+    }
+
+    public CompletableFuture<Boolean> setAvatarFromExternalUrl(String userId, String externalUrl) {
+        return setAvatarFromExternalUrl(userId, externalUrl, false);
+    }
+
+    public CompletableFuture<Boolean> setAvatarFromExternalUrl(String userId, String externalUrl, boolean checkHash) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                // 1. Download image with User-Agent
+                HttpRequest downloadReq = HttpRequest.newBuilder()
+                        .uri(URI.create(externalUrl))
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+                        .GET()
+                        .build();
+                HttpResponse<byte[]> downloadRes = httpClient.send(downloadReq, HttpResponse.BodyHandlers.ofByteArray());
+                
+                if (downloadRes.statusCode() != 200) {
+                    plugin.getLogger().warning("Failed to download avatar from " + externalUrl + ". Status: " + downloadRes.statusCode());
+                    return null;
+                }
+                byte[] imageBytes = downloadRes.body();
+                
+                if (checkHash) {
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                    byte[] hashBytes = digest.digest(imageBytes);
+                    String hash = Base64.getEncoder().encodeToString(hashBytes);
+                    
+                    String storedHash = plugin.getAvatarsConfig().getString(userId);
+                    if (hash.equals(storedHash)) {
+                        // Avatar hasn't changed
+                        return "UNCHANGED";
+                    }
+                    
+                    // Update stored hash
+                    plugin.getAvatarsConfig().set(userId, hash);
+                    plugin.saveAvatarsConfig();
+                }
+
+                plugin.getLogger().info("Uploading avatar to Matrix...");
+
+                // 2. Upload to Matrix
+                HttpRequest uploadReq = HttpRequest.newBuilder()
+                        .uri(URI.create(homeserverUrl + "/_matrix/media/r0/upload"))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Content-Type", "image/png")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(imageBytes))
+                        .build();
+                
+                HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
+                if (uploadRes.statusCode() != 200) {
+                    plugin.getLogger().warning("Failed to upload avatar to Matrix: " + uploadRes.body());
+                    return null;
+                }
+                
+                JsonObject uploadJson = gson.fromJson(uploadRes.body(), JsonObject.class);
+                String mxcUrl = uploadJson.get("content_uri").getAsString();
+                plugin.getLogger().info("Avatar uploaded successfully. MXC URL: " + mxcUrl);
+                return mxcUrl;
+            } catch (Exception e) {
+                plugin.getLogger().severe("Error processing avatar: " + e.getMessage());
+                e.printStackTrace();
+                return null;
+            }
+        }, taskExecutor).thenCompose(mxcUrl -> {
+            if (mxcUrl == null) {
+                return CompletableFuture.completedFuture(false);
+            }
+            if (mxcUrl.equals("UNCHANGED")) {
+                return CompletableFuture.completedFuture(true);
+            }
+            return setAvatarUrl(userId, mxcUrl);
+        });
+    }
+
+    public CompletableFuture<Boolean> setAvatarUrl(String userId, String mxcUrl) {
+        if (accessToken == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        JsonObject avatarBody = new JsonObject();
+        avatarBody.addProperty("avatar_url", mxcUrl);
+
+        try {
+            String userToken = userTokenCache.computeIfAbsent(userId, this::fetchUserAccessToken);
+            if (userToken == null) {
+                 plugin.getLogger().warning("Could not get access token for " + userId + " to set avatar.");
+                 return CompletableFuture.completedFuture(false);
+            }
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(homeserverUrl + "/_matrix/client/r0/profile/" + userId + "/avatar_url"))
+                    .header("Authorization", "Bearer " + userToken) // Use USER token, not admin token
                     .header("Content-Type", "application/json")
                     .PUT(HttpRequest.BodyPublishers.ofString(gson.toJson(avatarBody)))
                     .build();
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> {
+                        if (response.statusCode() == 200) {
+                            plugin.getLogger().info("Successfully set avatar for " + userId);
+                            return true;
+                        } else {
+                            plugin.getLogger().warning("Failed to set avatar for " + userId + ": " + response.body());
+                            return false;
+                        }
+                    });
         } catch (Exception e) {
             plugin.getLogger().severe("Error setting Matrix avatar: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
         }
     }
 
@@ -274,9 +417,9 @@ public class MatrixBot {
         }
     }
 
-    public void forceJoinUser(String roomId, String userId) {
+    public CompletableFuture<Boolean> forceJoinUser(String roomId, String userId) {
         if (accessToken == null) {
-            return;
+            return CompletableFuture.completedFuture(false);
         }
         JsonObject joinBody = new JsonObject();
         joinBody.addProperty("user_id", userId);
@@ -289,21 +432,24 @@ public class MatrixBot {
                     .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(joinBody)))
                     .build();
             
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                    .thenAccept(response -> {
+            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                    .thenApply(response -> {
                         if (response.statusCode() != 200) {
                             plugin.getLogger().warning("Failed to force join user " + userId + " to room " + roomId + ": " + response.body());
+                            return false;
                         } else {
                             plugin.getLogger().info("Successfully force joined user " + userId + " to room " + roomId);
+                            return true;
                         }
                     });
         } catch (Exception e) {
             plugin.getLogger().severe("Error force joining user to room: " + e.getMessage());
+            return CompletableFuture.completedFuture(false);
         }
     }
 
     private void startSync() {
-        executor.submit(() -> {
+        syncExecutor.submit(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 try {
                     String syncUrl = homeserverUrl + "/_matrix/client/r0/sync?timeout=30000";
@@ -355,6 +501,7 @@ public class MatrixBot {
     }
 
     public void logout() {
-        executor.shutdownNow();
+        syncExecutor.shutdownNow();
+        taskExecutor.shutdownNow();
     }
 }

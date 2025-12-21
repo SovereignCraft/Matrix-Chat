@@ -1,19 +1,47 @@
 matrix:
+  # 🌐 Your Matrix homeserver URL
   homeserver: "https://chat.sovereigncraft.com"
-  # The user ID of the bot account. This account must be an Admin on the Matrix server.
+  
+  # 🤖 The Bot Account
+  # IMPORTANT: Must be a Synapse Admin for impersonation to work.
   username: "@bot:chat.sovereigncraft.com"
   password: "your_password_here"
   
-  # The room ID for the main bridge (Minecraft Chat <-> Matrix Chat)
+  # 🌉 The Bridge Room
+  # The main channel where chat is shared. The bot must be a member.
   bridgeRoom: "!someid:chat.sovereigncraft.com"
 
-  # Rooms to automatically invite players to upon registration
+  # Maximum length of a Matrix message to be bridged to Minecraft.
+  # Messages longer than this will be ignored to prevent chat flooding.
+  # Default Minecraft chat limit is 256 characters.
+  maxMessageLength: 256
+
+  # 🧱 Bedrock Support
+  # Configuration for handling Bedrock players (e.g. via Geyser)
+  bedrock:
+    # The prefix used in Minecraft to identify Bedrock players (e.g. ".")
+    prefix: "."
+    # The suffix to append to their Matrix username (e.g. ".b")
+    # Example: Minecraft ".Steve" -> Matrix "@steve.b:domain.com"
+    matrixSuffix: ".b"
+
+  # 📢 Announcements
+  # Toggle which events should be announced in the bridge room.
+  announcements:
+    join: true
+    quit: true
+    death: true
+    firstJoin: true
+
+  # 📂 Room Management
   rooms:
+    # Rooms everyone joins automatically
     default:
       - "!generalid:chat.sovereigncraft.com"
       - "!updatesid:chat.sovereigncraft.com"
-    # Map Minecraft permissions to Matrix Room IDs
-    # If a player has the permission key, they get invited to the list of rooms
+      
+    # 👮 Role-Based Rooms
+    # Map permission nodes to specific rooms
     roles:
       mchat.group.staff:
         - "!staffroomid:chat.sovereigncraft.com"
