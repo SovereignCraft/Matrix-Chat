@@ -49,6 +49,10 @@ public class MatrixChat extends JavaPlugin {
         getCommand("mchat").setTabCompleter(new TabCompleterMchat());
 
         getLogger().info("MatrixChat enabled!");
+        getLogger().info("-----------------------------------------------------");
+        getLogger().info("Enjoying the plugin? Consider buying me a coffee! ☕");
+        getLogger().info("⚡ Lightning Address: sovtoshi@sovereigncraft.com");
+        getLogger().info("-----------------------------------------------------");
     }
 
     @Override

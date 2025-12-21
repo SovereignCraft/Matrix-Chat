@@ -1,3 +1,7 @@
+# -----------------------------------------------------------------------
+# Enjoying MatrixChat? Consider buying me a coffee! ☕
+# ⚡ Lightning Address: sovtoshi@sovereigncraft.com
+# -----------------------------------------------------------------------
 matrix:
   # 🌐 Your Matrix homeserver URL
   homeserver: "https://chat.sovereigncraft.com"
