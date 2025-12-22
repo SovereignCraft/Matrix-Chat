@@ -102,7 +102,7 @@ public class MatrixBot {
 
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(homeserverUrl + "/_matrix/client/r0/rooms/" + roomId + "/join"))
+                    .uri(URI.create(homeserverUrl + "/_matrix/client/r0/join/" + roomId))
                     .header("Authorization", "Bearer " + accessToken)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("{}"))
@@ -111,7 +111,7 @@ public class MatrixBot {
             httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                     .thenAccept(response -> {
                         if (response.statusCode() != 200) {
-                            plugin.getLogger().warning("Failed to join room " + roomId + ": " + response.body());
+                            plugin.getLogger().warning("Failed to join room " + roomId + ". Please ensure the bot is invited. Error: " + response.body());
                         } else {
                             plugin.getLogger().info("Successfully joined room: " + roomId);
                         }

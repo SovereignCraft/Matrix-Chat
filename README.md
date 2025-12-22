@@ -60,7 +60,8 @@ This plugin integrates your Minecraft server directly into this secure ecosystem
 2.  **Drop** the jar file into your server's `plugins` folder.
 3.  **Restart** the server to generate the default configuration file.
 4.  **Configure** `plugins/MatrixChat/config.yml` (see below).
-5.  **Reload** or restart to apply changes.
+5.  **Important**: Manually invite your bot account to the configured `bridgeRoom` and any other rooms listed in the config. The bot cannot join private rooms automatically without an invite.
+6.  **Reload** or restart to apply changes.
 
 ---
 
