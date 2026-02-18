@@ -1,5 +1,6 @@
 package com.sovereigncraft.MatrixChat;
 
+import org.bstats.bukkit.Metrics;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -16,6 +17,9 @@ public class MatrixChat extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        int pluginId = 29609;
+        Metrics metrics = new Metrics(this, pluginId);
+
         saveDefaultConfig();
         loadAvatarsConfig();
         FileConfiguration config = getConfig();
